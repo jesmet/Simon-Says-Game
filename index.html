@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Memory Game — Simon</title>
+<style>
+  :root{
+    --bg: #0f1724;
+    --panel: #0b1220;
+    --accent: #1d9bf0;
+    --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;
+    min-height:100vh;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-family:var(--font);
+    background: linear-gradient(180deg,#071026 0%, var(--bg) 100%);
+    color:#e6eef8;
+    padding:20px;
+  }
+
+  .card {
+    background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+    width: 360px;
+    border-radius: 16px;
+    padding: 18px;
+    box-shadow: 0 10px 30px rgba(2,6,23,0.6);
+    text-align:center;
+  }
+
+  h1 { margin:0 0 8px; font-size:20px; }
+  p { margin:0 0 16px; opacity:0.8; font-size:13px; }
+
+  .board {
+    display:grid;
+    grid-template-columns: repeat(2, 140px);
+    grid-template-rows: repeat(2, 140px);
+    gap: 16px;
+    justify-content:center;
+    margin: 0 auto 12px;
+  }
+
+  .pad {
+    width:140px;
+    height:140px;
+    border-radius:12px;
+    cursor:pointer;
+    user-select:none;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size:28px;
+    font-weight:700;
+    color: rgba(0,0,0,0.6);
+    transition: filter .12s ease, transform .08s ease, box-shadow .08s;
+    box-shadow: 0 4px 12px rgba(2,6,23,0.6) inset;
+  }
+  .pad:active { transform: translateY(1px) scale(.998); }
+
+  .green  { background: linear-gradient(180deg,#7fff9a,#2ecc71); }
+  .red    { background: linear-gradient(180deg,#ff9b9b,#ff4d4d); }
+  .yellow { background: linear-gradient(180deg,#fff39a,#ffd24d); color:#111; }
+  .blue   { background: linear-gradient(180deg,#9ad8ff,#3aa0ff); color:#041429; }
+
+  .lit {
+    filter: brightness(1.25) saturate(1.15);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+    transform: scale(1.03);
+  }
+
+  .controls {
+    display:flex;
+    gap:8px;
+    justify-content:center;
+    margin-top:8px;
+  }
+  .btn {
+    background:transparent;
+    border: 1px solid rgba(255,255,255,0.08);
+    color:inherit;
+    padding:8px 12px;
+    border-radius:8px;
+    cursor:pointer;
+    font-weight:600;
+    transition: background .12s;
+  }
+  .btn:hover { background: rgba(255,255,255,0.02); }
+  .start { border-color: var(--accent); color: var(--accent); }
+  .info { margin-top:12px; font-size:14px; color:#cfe7ff; opacity:0.95; }
+
+  .status {
+    display:flex;
+    gap:12px;
+    justify-content:center;
+    margin-bottom:10px;
+    margin-top:8px;
+  }
+  .pill {
+    background: rgba(255,255,255,0.03);
+    padding:6px 10px;
+    border-radius:999px;
+    font-weight:700;
+    font-size:13px;
+  }
+
+  .footer { margin-top:12px; font-size:12px; opacity:0.8; color:#9fbadf; }
+
+  @media (max-width:420px){
+    .card{width:320px}
+    .pad{width:120px;height:120px}
+  }
+</style>
+</head>
+<body>
+  <div class="card" role="application" aria-label="Memory game">
+    <h1>Memory Game</h1>
+    <p>Watch the pattern and repeat it. Each round adds one more step.</p>
+
+    <div class="status" aria-hidden="false">
+      <div class="pill">Level: <span id="level">0</span></div>
+      <div class="pill">Moves: <span id="moves">0</span></div>
+    </div>
+
+    <div class="board" id="board" aria-live="polite">
+      <div class="pad green"  data-color="green"  aria-label="Green button">🟩</div>
+      <div class="pad red"    data-color="red"    aria-label="Red button">🟥</div>
+      <div class="pad yellow" data-color="yellow" aria-label="Yellow button">🟨</div>
+      <div class="pad blue"   data-color="blue"   aria-label="Blue button">🟦</div>
+    </div>
+
+    <div class="controls">
+      <button class="btn start" id="startBtn">Start</button>
+      <button class="btn" id="strictBtn" title="Toggle strict mode">Strict: <span id="strictState">Off</span></button>
+      <button class="btn" id="resetBtn">Reset</button>
+    </div>
+
+    <div class="info" id="message">Press <strong>Start</strong> to play</div>
+    <div class="footer">Tip: use keyboard keys G R Y B for Green/Red/Yellow/Blue</div>
+  </div>
+
+<script>
+(() => {
+  const pads = Array.from(document.querySelectorAll('.pad'));
+  const board = document.getElementById('board');
+  const startBtn = document.getElementById('startBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const strictBtn = document.getElementById('strictBtn');
+  const strictState = document.getElementById('strictState');
+  const messageEl = document.getElementById('message');
+  const levelEl = document.getElementById('level');
+  const movesEl = document.getElementById('moves');
+
+  const COLORS = ['green','red','yellow','blue'];
+  let sequence = [];
+  let playerInput = [];
+  let playing = false;
+  let acceptingInput = false;
+  let strict = false;
+  let level = 0;
+  let moves = 0;
+
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const ctx = AudioCtx ? new AudioCtx() : null;
+
+  function tone(freq, duration=250, type='sine') {
+    if (!ctx) return Promise.resolve();
+    return new Promise(resolve => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = type;
+      o.frequency.value = freq;
+      g.gain.value = 0.0001;
+      o.connect(g);
+      g.connect(ctx.destination);
+      const now = ctx.currentTime;
+      g.gain.exponentialRampToValueAtTime(0.12, now + 0.01);
+      o.start(now);
+      setTimeout(() => {
+        const off = ctx.currentTime;
+        g.gain.exponentialRampToValueAtTime(0.0001, off + 0.03);
+        setTimeout(()=>{ o.stop(); resolve(); }, 40);
+      }, duration);
+    });
+  }
+
+  const colorFreq = { green: 392, red: 330, yellow: 262, blue: 196 };
+
+  function randColor(){
+    return COLORS[Math.floor(Math.random()*COLORS.length)];
+  }
+
+  function setMessage(msg){
+    messageEl.innerHTML = msg;
+  }
+
+  function updateUI(){
+    levelEl.textContent = level;
+    movesEl.textContent = moves;
+    strictState.textContent = strict ? 'On' : 'Off';
+  }
+
+  async function lightPad(color, duration=500){
+    const pad = document.querySelector(`.pad[data-color="${color}"]`);
+    if (!pad) return;
+    pad.classList.add('lit');
+    await tone(colorFreq[color], duration * 0.9);
+    await new Promise(r => setTimeout(r, 60));
+    pad.classList.remove('lit');
+  }
+
+  async function playSequence(){
+    acceptingInput = false;
+    setMessage('Watch the pattern...');
+    for (let i=0;i<sequence.length;i++){
+      const c = sequence[i];
+      await lightPad(c, 420);
+      await new Promise(r => setTimeout(r, 180));
+    }
+    acceptingInput = true;
+    playerInput = [];
+    setMessage('Your turn — repeat the pattern');
+  }
+
+  function startGame(){
+    sequence = [];
+    level = 0;
+    moves = 0;
+    playing = true;
+    nextRound();
+  }
+
+  function resetGame(){
+    sequence = [];
+    playerInput = [];
+    playing = false;
+    acceptingInput = false;
+    level = 0;
+    moves = 0;
+    setMessage('Press Start to play');
+    updateUI();
+  }
+
+  async function nextRound(){
+    level++;
+    moves = 0;
+    updateUI();
+    sequence.push(randColor());
+    await new Promise(r => setTimeout(r, 450));
+    await playSequence();
+  }
+
+  function wrongMove(){
+    acceptingInput = false;
+    setMessage('<strong>Wrong!</strong> Game over.');
+    playing = false;
+    tone(150, 400, 'sawtooth').then(()=>{ /* nothing */ });
+  }
+
+  function mistakeDuringPlay(){
+    acceptingInput = false;
+    if (strict){
+      wrongMove();
+    } else {
+      setMessage('Wrong — replaying the sequence. Try again.');
+      setTimeout(()=>playSequence(), 900);
+    }
+  }
+
+  async function handlePadClick(e){
+    if (!acceptingInput) return;
+    const color = e.currentTarget.dataset.color;
+    if (!color) return;
+    await lightPad(color, 200);
+    playerInput.push(color);
+    moves++;
+    updateUI();
+    const idx = playerInput.length - 1;
+    if (playerInput[idx] !== sequence[idx]){
+      mistakeDuringPlay();
+      return;
+    }
+    if (playerInput.length === sequence.length){
+      acceptingInput = false;
+      setMessage('Good! Preparing next round...');
+      setTimeout(()=> nextRound(), 900);
+    } else {
+      setMessage('Keep going...');
+    }
+  }
+
+  const keyMap = { g:'green', r:'red', y:'yellow', b:'blue' };
+  window.addEventListener('keydown', (e) => {
+    const k = e.key.toLowerCase();
+    if (!acceptingInput) return;
+    if (keyMap[k]){
+      const pad = document.querySelector(`.pad[data-color="${keyMap[k]}"]`);
+      if (pad){
+        pad.classList.add('lit');
+        setTimeout(()=> pad.classList.remove('lit'), 120);
+        handlePadClick({ currentTarget: pad });
+      }
+    }
+  });
+
+  pads.forEach(p => p.addEventListener('click', handlePadClick));
+  startBtn.addEventListener('click', () => {
+    if (!playing) {
+      if (ctx && ctx.state === 'suspended') ctx.resume();
+      startGame();
+      setMessage('Get ready...');
+      updateUI();
+    }
+  });
+  resetBtn.addEventListener('click', () => resetGame());
+  strictBtn.addEventListener('click', () => {
+    strict = !strict;
+    updateUI();
+  });
+
+  resetGame();
+})();
+</script>
+</body>
+</html>
